@@ -10,4 +10,10 @@ test('live metrics, history, search and permanent access work without network/IP
 test('preview URL and a forged browser storage flag cannot authorize or subscribe',async()=>{const x=await setup({url:'http://localhost:5178/?preview=1',localFlag:true});assert.equal(x.document.getElementById('workspace').hidden,true);assert.equal(x.reads.length,0);});
 test('failed server PIN verification cannot fall back to browser/Firestore defaults',async()=>{const x=await setup({loginFails:true});await x.login();assert.equal(x.document.getElementById('workspace').hidden,true);assert.equal(x.reads.length,0);assert.match(x.document.getElementById('login-error').textContent,/unavailable/);});
 
-test('PIN keypad renders and accepts input while Firebase is still loading',async()=>{const x=await setup({deferBootstrap:true});assert.equal(x.document.getElementById('lock').hidden,false);x.document.querySelector('[data-digit="2"]').click();await x.flush();assert.equal(x.document.querySelectorAll('#pin-dots .filled').length,1);assert.equal(x.reads.length,0);});
+test('PIN form is available while Firebase initializes',async()=>{
+ const x=await setup({deferBootstrap:true});
+ assert.equal(x.document.getElementById('lock').hidden,false);
+ assert.equal(x.document.getElementById('pin').readOnly,false);
+ assert.equal(x.document.getElementById('sign-in').disabled,false);
+ assert.equal(x.reads.length,0);
+});

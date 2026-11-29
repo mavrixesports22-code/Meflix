@@ -13,11 +13,11 @@ async function setup(options={}){
  const sdk={initializeApp:()=>({}),getAuth:()=>auth,getFirestore:()=>({}),setPersistence:async()=>{if(options.deferBootstrap)await new Promise(()=>{});},browserLocalPersistence:{},
  onAuthStateChanged:(_auth,fn)=>{listeners.push(fn);fn(auth.currentUser);return()=>{const i=listeners.indexOf(fn);if(i>=0)listeners.splice(i,1);};},
  signOut:async()=>{auth.currentUser=null;await Promise.all(listeners.map(fn=>fn(null)));},
- signInWithCustomToken:async()=>{auth.currentUser=user;await Promise.all(listeners.map(fn=>fn(user)));},
+ signInWithCustomToken:async()=>{if(options.signInWait)await options.signInWait;auth.currentUser=user;await Promise.all(listeners.map(fn=>fn(user)));},
  doc:(_db,c,id)=>({c,id}),collection:(_db,c)=>c,getDocFromServer:async ref=>{reads.push(ref);return{exists:()=>false};},
  onSnapshot:(ref,opt,next)=>{reads.push(ref);next({docs:devices.map(d=>({id:d.deviceId,data:()=>d})),metadata:{fromCache:false}});return()=>{};},
  updateDoc:async(ref,patch)=>{writes.push({ref,patch});const d=devices.find(d=>d.deviceId===ref.id);if(d)Object.assign(d,patch);},setDoc:async(ref,patch)=>writes.push({ref,patch}),deleteDoc:async ref=>writes.push({deleted:ref}),};
- const timer=(fn,ms,...args)=>{const handle=setTimeout(fn,ms,...args);if(ms>500)handle.unref();return handle;};
+ const timer=(fn,ms,...args)=>{if(options.authTimeoutMs && ms>=10000 && ms<=15000)ms=options.authTimeoutMs;const handle=setTimeout(fn,ms,...args);if(ms>500)handle.unref();return handle;};
  const context={__sdk:sdk,document,window:dom.window,Node:dom.window.Node,console,Date,AbortController,Blob,URL,queueMicrotask,requestAnimationFrame:fn=>timer(fn,0),cancelAnimationFrame:clearTimeout,setTimeout:timer,clearTimeout,setInterval:(fn,ms)=>{const t=setInterval(fn,ms);t.unref();return t;},clearInterval,
  fetch:async(url,request={})=>{api.push({url,options:request});if(options.loginFails&&url.endsWith('/login'))return{ok:false,json:async()=>({error:'Server login unavailable.'})};if(url.endsWith('/unpair-tv')){if(options.unpairFails)return{ok:false,json:async()=>({error:'Connected TV changed. Refresh and retry.'})};options.tvSessions=[];}return{ok:true,json:async()=>url.endsWith('/login')?{token:'custom-token'}:url.endsWith('/pin')?{changed:true}:url.endsWith('/tv-sessions')?{sessions:options.tvSessions||[]}:{authorized:true}};}};
  await vm.runInNewContext('(async()=>{'+await bundle()+'})()',context);

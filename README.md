@@ -4,7 +4,7 @@ A separate administration console for Meflix. This repository now serves the adm
 
 ## Simple PIN access
 
-The entry screen follows the supplied reference: black background, four dots, a responsive numeric keypad and backspace. The keypad sits near the bottom on phones and switches to a compact side-by-side layout in landscape. Enter four digits to unlock automatically. There is **no email sign-in, failed-attempt cooldown, attempt lockout or idle auto-lock**. Sessions persist until you choose Lock or the PIN changes. PINs are verified on the server against the private security record in Firestore, not compared with a public browser value.
+Enter the four-digit admin PIN in the sign-in field, then select **Sign in** or press Enter. PIN verification happens on the server. The console locks when you hide the tab or after five minutes of inactivity.
 
 The dashboard includes device search, watching/pending/approved/paused/expired filters, permanent approval by default, optional scheduled access, private notes, viewing activity, CSV export, app release settings and PIN changes.
 

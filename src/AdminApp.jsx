@@ -124,7 +124,10 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
       active = false;
     };
   }, [providedFirebase, loadFirebase]);
+  const signingIn = useRef(false);
+  const authGeneration = useRef(0);
   const [authorized, setAuthorized] = useState(false);
+  const [lockNotice, setLockNotice] = useState("");
   const [clock, setClock] = useState(Date.now());
   const [refreshAttempt, setRefreshAttempt] = useState(0);
   const [releasesOpen, setReleasesOpen] = useState(false);
@@ -165,21 +168,42 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
   }, []);
 
   const handleUnlock = useCallback(
-    async (token) => {
-      const ready = await ensureClient();
-      await ready.signInWithCustomToken(ready.auth, token);
-      await verifyAdminSession(ready.auth);
-      if (ready.auth.currentUser?.uid !== "meflix-admin-console")
-        throw new Error("Console session changed. Enter your PIN again.");
-      setAuthorized(true);
+    async (token, signal) => {
+      const generation = ++authGeneration.current;
+      const check = () => {
+        if (signal?.aborted || generation !== authGeneration.current)
+          throw new Error("Sign-in timed out. Please try again.");
+      };
+      signingIn.current = true;
+      let ready;
+      try {
+        ready = await ensureClient();
+        check();
+        await ready.signInWithCustomToken(ready.auth, token);
+        check();
+        await verifyAdminSession(ready.auth, undefined, signal);
+        check();
+        if (ready.auth.currentUser?.uid !== "meflix-admin-console")
+          throw new Error("Console session changed. Enter your PIN again.");
+        setAuthorized(true);
+      } catch (error) {
+        if (ready && generation === authGeneration.current)
+          void ready.signOut(ready.auth).catch(() => {});
+        throw error;
+      } finally {
+        if (generation === authGeneration.current) signingIn.current = false;
+      }
     },
     [ensureClient],
   );
 
   const handleLock = useCallback(
     (msg) => {
+      authGeneration.current++;
+      signingIn.current = false;
       if (auth && signOut) void signOut(auth).catch(() => {});
       setAuthorized(false);
+      setLockNotice(msg || "");
       setDevices([]);
       setTVSessions([]);
       tvGeneration.current++;
@@ -188,16 +212,6 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
       setHistoryTarget(null);
       setConfirmModalData(null);
       setReleasesOpen(false);
-      ["details", "history-modal", "confirm", "updates"].forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) el.open = false;
-      });
-      const ws = document.getElementById("workspace");
-      if (ws) ws.hidden = true;
-      const lk = document.getElementById("lock");
-      if (lk) lk.hidden = false;
-      const errEl = document.getElementById("login-error");
-      if (errEl && msg) errEl.textContent = msg;
     },
     [auth, signOut],
   );
@@ -208,6 +222,7 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
       generation = 0;
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       const attempt = ++generation;
+      if (signingIn.current) return;
       if (!user) {
         if (active) { setAuthorized(false); setDevices([]); setTVSessions([]); tvGeneration.current++; }
         return;
@@ -228,7 +243,7 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
   useEffect(() => {
     if (typeof document === "undefined") return;
     const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
+      if (authorized && document.visibilityState === "hidden") {
         handleLock("Console locked.");
       }
     };
@@ -236,7 +251,7 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [handleLock]);
+  }, [authorized, handleLock]);
 
   // Auto-lock on 5 minutes of inactivity
   useEffect(() => {
@@ -538,7 +553,7 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
   return (
     <>
       {/* 1. CINEMATIC LOCK SCREEN */}
-      <LockScreen hidden={authorized} onUnlock={handleUnlock} />
+      <LockScreen hidden={authorized} notice={lockNotice} onUnlock={handleUnlock} />
 
       {/* 2. EXECUTIVE WORKSPACE */}
       <div id="workspace" className="workspace concept-layout-root" hidden={!authorized}>
