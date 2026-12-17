@@ -1,20 +1,22 @@
 import React from "react";
 import {
   HomeIcon,
-  ActivityIcon,
   AlertCircleIcon,
+  ClockIcon,
+  WalletIcon,
+  ActivityIcon,
+  MessageSquareIcon,
   TvIcon,
   SettingsIcon,
   CheckIcon,
-  ClockIcon,
   PauseIcon,
 } from "./Icons.jsx";
 
 export const BottomNavBar = ({
   currentTab,
   onSelectTab,
-  streamingCount = 0,
   pendingCount = 0,
+  supportCount = 0,
   tvCount = 0,
 }) => {
   const navItems = [
@@ -22,38 +24,51 @@ export const BottomNavBar = ({
       key: "all",
       id: "tab-all",
       label: "Home",
-      icon: <HomeIcon size={20} />,
+      icon: <HomeIcon size={18} />,
+      badge: pendingCount > 0 ? pendingCount : null,
+      isAmber: pendingCount > 0,
+    },
+    {
+      key: "plans",
+      id: "tab-plans",
+      label: "Plans",
+      icon: <WalletIcon size={18} />,
       badge: null,
     },
     {
-      key: "watching",
-      id: "tab-watching",
-      label: "Watching",
-      icon: <ActivityIcon size={20} />,
-      badge: streamingCount > 0 ? streamingCount : null,
-      isGreen: false,
-      isRed: streamingCount > 0,
+      key: "reports",
+      id: "tab-reports",
+      label: "Reports",
+      icon: <ActivityIcon size={18} />,
+      badge: null,
     },
     {
-      key: "pending",
-      id: "tab-pending",
-      label: "Pending",
-      icon: <AlertCircleIcon size={20} />,
-      badge: pendingCount > 0 ? pendingCount : null,
-      isAmber: true,
+      key: "history",
+      id: "tab-history",
+      label: "History",
+      icon: <ClockIcon size={18} />,
+      badge: null,
+    },
+    {
+      key: "support",
+      id: "tab-support",
+      label: "Support",
+      icon: <MessageSquareIcon size={18} />,
+      badge: supportCount > 0 ? supportCount : null,
+      isRed: supportCount > 0,
     },
     {
       key: "tvs",
       id: "tab-tvs",
       label: "TVs",
-      icon: <TvIcon size={20} />,
+      icon: <TvIcon size={18} />,
       badge: tvCount > 0 ? tvCount : null,
     },
     {
       key: "pin",
       id: "tab-pin",
       label: "Settings",
-      icon: <SettingsIcon size={20} />,
+      icon: <SettingsIcon size={18} />,
       badge: null,
     },
   ];
@@ -96,6 +111,8 @@ export const StatusFilterChips = ({
   onSelectTab,
   totalCount = 0,
   approvedCount = 0,
+  paidCount = 0,
+  vipCount = 0,
   expiredCount = 0,
   rejectedCount = 0,
 }) => {
@@ -121,8 +138,20 @@ export const StatusFilterChips = ({
         aria-selected={currentTab === "approved"}
       >
         <CheckIcon size={12} color={currentTab === "approved" ? "#FFFFFF" : "#059669"} />
-        <span>Approved</span>
+        <span>Active</span>
         {approvedCount > 0 && <span className="chip-count">{approvedCount}</span>}
+      </button>
+
+      <button
+        id="tab-paid"
+        type="button"
+        className={`filter-chip ${currentTab === "paid" ? "active" : ""}`}
+        onClick={() => onSelectTab("paid")}
+        role="tab"
+        aria-selected={currentTab === "paid"}
+      >
+        <span>Paid</span>
+        {paidCount > 0 && <span className="chip-count">{paidCount}</span>}
       </button>
 
       <button

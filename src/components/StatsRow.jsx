@@ -1,10 +1,12 @@
 import React from "react";
-import { statusOf } from "../../public/model.js";
+import { statusOf, hasPendingPayment } from "../../public/model.js";
 import { GridIcon, PlayIcon, AlertCircleIcon, CheckIcon } from "./Icons.jsx";
 
 export const StatsRow = ({ devices, currentTab, onSelectTab, isStreaming }) => {
   const streamingCount = devices.filter(isStreaming).length;
-  const pendingCount = devices.filter((d) => d.status === "pending").length;
+  const pendingCount = devices.filter(
+    (d) => statusOf(d) === "pending" || hasPendingPayment(d),
+  ).length;
   const approvedCount = devices.filter(
     (d) => statusOf(d) === "approved",
   ).length;

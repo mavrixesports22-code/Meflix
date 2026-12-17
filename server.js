@@ -17,13 +17,21 @@ const files = new Map([
   ['/google-signin.js', 'google-signin.js'],
   ['/google-signin.css', 'google-signin.css'],
   ['/google-callback.html', 'google-callback.html'],
-  ['/tv.html', 'tv.html'], ['/tv.js', 'tv.js'], ['/tv.css', 'tv.css']
+  ['/tv.html', 'tv.html'], ['/tv.js', 'tv.js'], ['/tv.css', 'tv.css'],
+  ['/manifest.webmanifest', 'manifest.webmanifest'],
+  ['/sw.js', 'sw.js'],
+  ['/icon-192.png', 'icon-192.png'],
+  ['/icon-512.png', 'icon-512.png'],
+  ['/apple-touch-icon.png', 'apple-touch-icon.png'],
+  ['/meflix-logo.png', 'meflix-logo.png']
 ]);
 
 const mime = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8'
+  '.js': 'text/javascript; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.png': 'image/png'
 };
 
 async function handler(req, res) {

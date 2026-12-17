@@ -12,17 +12,32 @@ import { StatsRow } from "./components/StatsRow.jsx";
 import { BottomNavBar, StatusFilterChips } from "./components/NavTabs.jsx";
 import { SearchIcon } from "./components/Icons.jsx";
 import { DeviceCard } from "./components/DeviceCard.jsx";
-import { DurationModal } from "./components/DurationModal.jsx";
-import { HistoryModal } from "./components/HistoryModal.jsx";
+import { UserDetailScreen } from "./components/UserDetailScreen.jsx";
 import { SecurityPinTab } from "./components/SecurityPinTab.jsx";
 import { ReleaseModal } from "./components/ReleaseModal.jsx";
+import { BillingModal } from "./components/BillingModal.jsx";
+import { PlansTab } from "./components/PlansTab.jsx";
+import { ReportsTab } from "./components/ReportsTab.jsx";
+import { HistoryTab } from "./components/HistoryTab.jsx";
+import { SupportTab } from "./components/SupportTab.jsx";
 import { ConfirmModal } from "./components/ConfirmModal.jsx";
+import {
+  detectNewAdminAlerts,
+  dispatchAdminNotification,
+  registerAdminServiceWorker,
+  requestAdminNotifications,
+} from "./utils/adminNotify.js";
 import {
   filteredDevices,
   approvalPatch,
   relativeTime,
   csvCell,
   statusOf,
+  hasPendingPayment,
+  isBypassDevice,
+  planMeta,
+  cycleDays,
+  cycleLabel,
 } from "../public/model.js";
 
 export const isStreaming = (d) =>
@@ -35,6 +50,14 @@ export const isStreaming = (d) =>
   );
 
 export function getFullExpirationDetails(d, now = Date.now()) {
+  if (d.paymentStatus === "submitted" && d.utr && d.status !== "approved") {
+    return {
+      badge: "UTR Submitted",
+      cls: "pending",
+      badgeColor: "#FFA726",
+      detail: `${planMeta(d.requestedPlan)?.name || d.requestedPlan || "Paid"} · UTR ${d.utr}`,
+    };
+  }
   if (d.status === "pending") {
     return {
       badge: "Pending",
@@ -131,6 +154,8 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
   const [clock, setClock] = useState(Date.now());
   const [refreshAttempt, setRefreshAttempt] = useState(0);
   const [releasesOpen, setReleasesOpen] = useState(false);
+  const [billingOpen, setBillingOpen] = useState(false);
+  const [liveBilling, setLiveBilling] = useState(null);
   const toastTimer = useRef();
   useEffect(() => () => clearTimeout(toastTimer.current), []);
   useEffect(() => {
@@ -139,28 +164,42 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
     return () => clearInterval(timer);
   }, [authorized]);
   const [devices, setDevices] = useState([]);
+  const [supportTickets, setSupportTickets] = useState([]);
+  const [activeTicketId, setActiveTicketId] = useState("");
+  const [supportMessages, setSupportMessages] = useState([]);
   const [syncState, setSyncState] = useState("loading");
   const [tvSessions, setTVSessions] = useState([]);
   const [tvState, setTVState] = useState("idle");
   const [tvError, setTVError] = useState("");
   const tvGeneration = useRef(0);
   const [currentTab, setCurrentTab] = useState("all");
+  const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [toastMessage, setToastMessage] = useState(null);
 
-  // Modals
-  const [durationTarget, setDurationTarget] = useState(null);
-  const [historyTarget, setHistoryTarget] = useState(null);
+  // Tab / filter navigation
+  const seenRequestIdsRef = useRef(new Set());
+  const seenPaymentKeysRef = useRef(new Set());
+  const notifySeededRef = useRef(false);
   const [confirmModalData, setConfirmModalData] = useState(null);
 
-  const closeDuration = useCallback(() => setDurationTarget(null), []);
-  const closeHistory = useCallback(() => setHistoryTarget(null), []);
+  useEffect(() => {
+    void registerAdminServiceWorker();
+    if (typeof window === "undefined" || typeof Notification === "undefined") return;
+    if (Notification.permission === "default") {
+      const askOnce = () => {
+        void requestAdminNotifications();
+      };
+      window.addEventListener("pointerdown", askOnce, { once: true, passive: true });
+      return () => window.removeEventListener("pointerdown", askOnce);
+    }
+  }, []);
+
   const closeConfirm = useCallback(() => setConfirmModalData(null), []);
-  const handleOpenHistory = useCallback((d) => setHistoryTarget(d), []);
-  const handleOpenDetails = useCallback(
-    (id) => setDurationTarget(devices.find((d) => d.deviceId === id) || null),
-    [devices],
-  );
+  const handleSelectNavTab = useCallback((tab) => {
+    setSelectedDeviceId("");
+    setCurrentTab(tab);
+  }, []);
   const showToast = useCallback((msg) => {
     clearTimeout(toastTimer.current);
     setToastMessage(msg);
@@ -208,10 +247,9 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
       setTVSessions([]);
       tvGeneration.current++;
       setTVError("");
-      setDurationTarget(null);
-      setHistoryTarget(null);
       setConfirmModalData(null);
       setReleasesOpen(false);
+      setBillingOpen(false);
     },
     [auth, signOut],
   );
@@ -239,9 +277,10 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
     };
   }, [auth, onAuthStateChanged]);
 
-  // Lock console whenever the tab/app is hidden or screen is locked
+  // Lock console whenever the tab/app is hidden (disabled on localhost dev)
   useEffect(() => {
-    if (typeof document === "undefined") return;
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    if (["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) return;
     const handleVisibilityChange = () => {
       if (authorized && document.visibilityState === "hidden") {
         handleLock("Console locked.");
@@ -253,9 +292,10 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
     };
   }, [authorized, handleLock]);
 
-  // Auto-lock on 5 minutes of inactivity
+  // Auto-lock on 5 minutes of inactivity (disabled on localhost dev)
   useEffect(() => {
     if (!authorized || typeof window === "undefined") return;
+    if (["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) return;
     let timer;
     const resetTimer = () => {
       clearTimeout(timer);
@@ -293,6 +333,17 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
                 ...(typeof d.data === "function" ? d.data() : d.data),
                 deviceId: d.id,
               }));
+              const alerts = detectNewAdminAlerts(
+                list,
+                seenRequestIdsRef.current,
+                seenPaymentKeysRef.current,
+                notifySeededRef.current,
+              );
+              notifySeededRef.current = true;
+              if (alerts.length) {
+                showToast(`${alerts[0].title}: ${alerts[0].body}`);
+                alerts.forEach((alert) => void dispatchAdminNotification(alert));
+              }
               setDevices(list);
               setSyncState(snapshot.metadata?.fromCache ? "offline" : "ready");
             }
@@ -316,36 +367,131 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
     };
   }, [authorized, db, collection, onSnapshot, handleLock, refreshAttempt]);
 
-  // Quick 1-Mo Approve
-  const handleQuickApprove = useCallback(
-    async (deviceId) => {
-      const patch = approvalPatch("scheduled", 30);
-      await updateDoc(doc(db, "device_requests", deviceId), patch);
-      showToast("Access approved for 30 days.");
-    },
-    [db, doc, updateDoc, showToast],
-  );
+  useEffect(() => {
+    if (!authorized || !db || typeof onSnapshot !== "function" || typeof collection !== "function") {
+      return;
+    }
+    let unsubTickets = null;
+    try {
+      unsubTickets = onSnapshot(
+        collection(db, "support_tickets"),
+        { includeMetadataChanges: true },
+        (snapshot) => {
+          if (snapshot && snapshot.docs) {
+            const list = snapshot.docs
+              .map((d) => ({
+                ...(typeof d.data === "function" ? d.data() : d.data),
+                ticketId: d.id,
+              }))
+              .filter((t) => typeof t.subject === "string" && typeof t.category === "string");
+            setSupportTickets(list);
+          }
+        },
+        () => {},
+      );
+    } catch {}
+    return () => {
+      if (typeof unsubTickets === "function") unsubTickets();
+    };
+  }, [authorized, db, collection, onSnapshot, refreshAttempt]);
 
-  // Approve with Patch
-  const handleApproveWithPatch = useCallback(
+  useEffect(() => {
+    if (!authorized || !activeTicketId || !db || typeof onSnapshot !== "function" || typeof collection !== "function") {
+      setSupportMessages([]);
+      return;
+    }
+    let unsubMessages = null;
+    try {
+      unsubMessages = onSnapshot(
+        collection(db, "support_tickets", activeTicketId, "messages"),
+        { includeMetadataChanges: true },
+        (snapshot) => {
+          if (snapshot && snapshot.docs) {
+            const list = snapshot.docs
+              .map((d) => ({
+                ...(typeof d.data === "function" ? d.data() : d.data),
+                id: d.id,
+              }))
+              .filter((m) => typeof m.text === "string")
+              .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+            setSupportMessages(list);
+          }
+        },
+        () => {},
+      );
+    } catch {}
+    return () => {
+      if (typeof unsubMessages === "function") unsubMessages();
+    };
+  }, [authorized, activeTicketId, db, collection, onSnapshot]);
+
+  const applyDevicePatch = useCallback(
     async (deviceId, patch) => {
       await updateDoc(doc(db, "device_requests", deviceId), patch);
-      setDurationTarget(null);
-      showToast("Device access pass applied.");
+      setDevices((prev) =>
+        prev.map((d) => (d.deviceId === deviceId ? { ...d, ...patch } : d)),
+      );
     },
-    [db, doc, updateDoc, showToast],
+    [db, doc, updateDoc],
+  );
+
+  // Quick Verify UTR (matching requested 1m/3m/6m cycle) or Standard 1-month Approve
+  const handleQuickApprove = useCallback(
+    async (deviceId) => {
+      const target = devices.find((d) => d.deviceId === deviceId);
+      const pendingPay = target && hasPendingPayment(target);
+      const planTier =
+        pendingPay && planMeta(target.requestedPlan)
+          ? target.requestedPlan
+          : planMeta(target?.planTier) && !isBypassDevice(target)
+            ? target.planTier
+            : "standard";
+      const cycle = target?.billingCycle || "1m";
+      const remoteDays = Number(liveBilling?.cycles?.[cycle]?.days);
+      const days = Number.isFinite(remoteDays) && remoteDays > 0 ? Math.round(remoteDays) : cycleDays(cycle);
+      const patch = approvalPatch("scheduled", days, Date.now(), {
+        planTier,
+        billingCycle: cycle,
+        ...(pendingPay ? { verifiedUtr: target.utr, priceInr: target.planAmount } : {}),
+      });
+      await applyDevicePatch(deviceId, patch);
+      const tierName = liveBilling?.plans?.[planTier]?.name || planMeta(planTier)?.name || "Plan";
+      const spanText = liveBilling?.cycles?.[cycle]?.label || cycleLabel(cycle);
+      showToast(
+        pendingPay
+          ? `UTR verified · ${tierName} active (${spanText}).`
+          : `${tierName} activated (${spanText}).`,
+      );
+    },
+    [devices, applyDevicePatch, showToast, liveBilling],
+  );
+
+  const handleGrantBypass = useCallback(
+    async (deviceId) => {
+      const patch = approvalPatch("permanent", undefined, Date.now(), { planTier: "premium" });
+      await applyDevicePatch(deviceId, patch);
+      showToast("Premium access granted (No Expiry).");
+    },
+    [applyDevicePatch, showToast],
+  );
+
+  const handleRejectPayment = useCallback(
+    async (deviceId) => {
+      await applyDevicePatch(deviceId, { paymentStatus: "invalid_utr" });
+      showToast("UTR marked invalid. User can resubmit.");
+    },
+    [applyDevicePatch, showToast],
   );
 
   // Revoke Access
   const handleRevoke = useCallback(
     (deviceId) => {
-      setDurationTarget(null);
       setConfirmModalData({
         title: "Pause Device Access",
         message:
           "Are you sure you want to pause/reject access for this device? It can be reactivated anytime.",
         onConfirm: async () => {
-          await updateDoc(doc(db, "device_requests", deviceId), {
+          await applyDevicePatch(deviceId, {
             status: "rejected",
             revokedAt: Date.now(),
           });
@@ -356,10 +502,23 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
       const confirmEl = document.getElementById("confirm");
       if (confirmEl) confirmEl.open = true;
     },
-    [db, doc, updateDoc, showToast],
+    [applyDevicePatch, showToast],
   );
 
   // Delete Device Record
+  const handleSaveNote = useCallback(
+    async (deviceId, note) => {
+      await applyDevicePatch(deviceId, { note });
+      showToast("Note saved.");
+    },
+    [applyDevicePatch, showToast],
+  );
+
+  const selectedDetailDevice = useMemo(
+    () => (selectedDeviceId ? devices.find((d) => d.deviceId === selectedDeviceId) || null : null),
+    [devices, selectedDeviceId],
+  );
+
   const handleDelete = useCallback(
     (deviceId) => {
       setConfirmModalData({
@@ -368,6 +527,7 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
           "Are you sure you want to delete this device registration? If the user opens the app again, a new request will appear.",
         onConfirm: async () => {
           await deleteDoc(doc(db, "device_requests", deviceId));
+          setDevices((prev) => prev.filter((d) => d.deviceId !== deviceId));
           setConfirmModalData(null);
           showToast("Device registration deleted.");
         },
@@ -386,6 +546,25 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
   };
 
   const closeReleases = useCallback(() => setReleasesOpen(false), []);
+  const closeBilling = useCallback(() => setBillingOpen(false), []);
+  const loadBilling = useCallback(async () => {
+    const snap = await getDocFromServer(doc(db, "app_config", "billing"));
+    const data = snap.exists() ? snap.data() : {};
+    if (snap.exists()) setLiveBilling(data);
+    return data;
+  }, [db, doc, getDocFromServer]);
+  useEffect(() => {
+    if (!authorized) return;
+    void loadBilling().catch(() => {});
+  }, [authorized, loadBilling]);
+  const saveBilling = useCallback(
+    async (config) => {
+      await setDoc(doc(db, "app_config", "billing"), config, { merge: true });
+      setLiveBilling(config);
+      showToast("UPI & plan pricing saved.");
+    },
+    [db, doc, setDoc, showToast],
+  );
   const loadRelease = useCallback(
     async (platform) => {
       const snap = await getDocFromServer(
@@ -414,7 +593,8 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
         "Name",
         "Device ID",
         "Platform",
-        "IP",
+        "Plan",
+        "UTR",
         "Status",
         "Expiry",
         "Last Active",
@@ -423,7 +603,8 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
         d.name || "",
         d.deviceId,
         d.platform || "",
-        d.ip || "",
+        d.planTier || (d.bypassPass ? "vip_bypass" : d.requestedPlan || ""),
+        d.verifiedUtr || d.utr || "",
         statusOf(d, clock),
         d.expiresAt ? new Date(d.expiresAt).toISOString() : "Lifetime VIP",
         d.lastActiveAt ? new Date(d.lastActiveAt).toISOString() : "",
@@ -440,10 +621,21 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
     showToast("Devices exported to CSV.");
   };
 
+  const isDeviceView = [
+    "all",
+    "watching",
+    "pending",
+    "approved",
+    "paid",
+    "vip",
+    "expired",
+    "rejected",
+  ].includes(currentTab);
+
   // Filtered rows for currently active tab
   const filteredRows = useMemo(() => {
-    return filteredDevices(devices, currentTab, searchQuery);
-  }, [devices, currentTab, searchQuery, clock]);
+    return filteredDevices(devices, isDeviceView ? currentTab : "all", searchQuery);
+  }, [devices, isDeviceView, currentTab, searchQuery, clock]);
 
   const expirationById = useMemo(
     () =>
@@ -459,15 +651,6 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
   const streamingCount = useMemo(() => {
     return devices.filter(isStreaming).length;
   }, [devices, clock]);
-
-  const isDeviceView = [
-    "all",
-    "watching",
-    "pending",
-    "approved",
-    "expired",
-    "rejected",
-  ].includes(currentTab);
 
   const { tvCount, mobileCount, otherCount, tvPct, mobilePct, otherPct } =
     useMemo(() => {
@@ -534,6 +717,187 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
         showToast("TV unpaired.");
       },
     });
+  const handleSelectTicket = useCallback(
+    (ticketId) => {
+      setActiveTicketId(ticketId);
+      if (!ticketId || !db || !updateDoc || !doc) return;
+      const ticket = supportTickets.find((t) => t.ticketId === ticketId);
+      if (ticket?.unreadForAdmin) {
+        void updateDoc(doc(db, "support_tickets", ticketId), { unreadForAdmin: false }).catch(() => {});
+      }
+    },
+    [supportTickets, db, doc, updateDoc],
+  );
+
+  const handleSendSupportReply = useCallback(
+    async (ticketId, text) => {
+      const now = Date.now();
+      const msgId = `adm-${now}-${Math.random().toString(36).slice(2, 7)}`;
+      await setDoc(doc(db, "support_tickets", ticketId, "messages", msgId), {
+        senderRole: "admin",
+        senderName: "Admin Support",
+        text,
+        createdAt: now,
+      });
+      const existing = supportTickets.find((t) => t.ticketId === ticketId);
+      await updateDoc(doc(db, "support_tickets", ticketId), {
+        status: existing?.status === "resolved" ? "resolved" : "in_progress",
+        lastMessage: text,
+        lastSender: "admin",
+        unreadForAdmin: false,
+        unreadForUser: true,
+        updatedAt: now,
+      });
+      showToast("Reply sent.");
+    },
+    [db, doc, setDoc, updateDoc, supportTickets, showToast],
+  );
+
+  const handleSetSupportStatus = useCallback(
+    async (ticketId, status) => {
+      await updateDoc(doc(db, "support_tickets", ticketId), {
+        status,
+        unreadForAdmin: false,
+        updatedAt: Date.now(),
+      });
+      showToast(status === "resolved" ? "Ticket marked resolved." : "Ticket reopened.");
+    },
+    [db, doc, updateDoc, showToast],
+  );
+
+  const handleDeleteSupportTicket = useCallback(
+    (ticket) => {
+      setConfirmModalData({
+        title: "Delete Support Ticket",
+        message: `Delete "${ticket.subject}" from ${ticket.userName || "user"}?`,
+        onConfirm: async () => {
+          await deleteDoc(doc(db, "support_tickets", ticket.ticketId));
+          if (activeTicketId === ticket.ticketId) setActiveTicketId("");
+          setConfirmModalData(null);
+          showToast("Ticket deleted.");
+        },
+      });
+      const confirmEl = document.getElementById("confirm");
+      if (confirmEl) confirmEl.open = true;
+    },
+    [db, doc, deleteDoc, activeTicketId, showToast],
+  );
+
+  const handleInspectSupportUser = useCallback(
+    (ownerUid) => {
+      const found = devices.find((d) => d.deviceId === ownerUid || d.ownerUid === ownerUid);
+      if (!found) {
+        showToast("User device record not found in fleet.");
+        return;
+      }
+      setSearchQuery(found.email || found.name || found.deviceId);
+      setCurrentTab("all");
+    },
+    [devices, showToast],
+  );
+
+  const handleChangePlan = useCallback(
+    async (deviceId, planTier, span = "1m") => {
+      const target = devices.find((d) => d.deviceId === deviceId);
+      const pendingPay = target && hasPendingPayment(target);
+      const isPerm = planTier === "vip_bypass" || span === "perm";
+      let days = 30;
+      let cycle;
+      if (!isPerm) {
+        if (span === "7d") {
+          days = 7;
+        } else {
+          cycle = span === "6m" || span === "1y" ? span : "1m";
+          const remoteDays = Number(liveBilling?.cycles?.[cycle]?.days);
+          days =
+            Number.isFinite(remoteDays) && remoteDays > 0
+              ? Math.round(remoteDays)
+              : cycleDays(cycle);
+        }
+      }
+      const patch = approvalPatch(isPerm ? "permanent" : "scheduled", isPerm ? undefined : days, Date.now(), {
+        planTier,
+        ...(cycle ? { billingCycle: cycle } : {}),
+        ...(pendingPay ? { verifiedUtr: target.utr, priceInr: target.planAmount } : {}),
+      });
+      await applyDevicePatch(deviceId, patch);
+      const label =
+        planTier === "vip_bypass"
+          ? "VIP Bypass"
+          : liveBilling?.plans?.[planTier]?.name || planMeta(planTier)?.name || planTier;
+      showToast(`${label} applied.`);
+    },
+    [devices, applyDevicePatch, liveBilling, showToast],
+  );
+
+  const handleToggleAccess = useCallback(
+    async (deviceId) => {
+      const target = devices.find((d) => d.deviceId === deviceId);
+      if (!target) return;
+      if (statusOf(target, clock) === "approved") {
+        await applyDevicePatch(deviceId, {
+          status: "rejected",
+          revokedAt: Date.now(),
+        });
+        showToast("Access turned OFF.");
+        return;
+      }
+      if (isBypassDevice(target)) {
+        const patch = approvalPatch("permanent", undefined, Date.now(), { planTier: "vip_bypass" });
+        await applyDevicePatch(deviceId, patch);
+        showToast("VIP Bypass turned ON.");
+        return;
+      }
+      const pendingPay = hasPendingPayment(target);
+      const tier =
+        (pendingPay && planMeta(target.requestedPlan) ? target.requestedPlan : null) ||
+        (planMeta(target.planTier) ? target.planTier : null) ||
+        (planMeta(target.requestedPlan) ? target.requestedPlan : null) ||
+        "standard";
+      const cycle = target.billingCycle || "1m";
+      const remoteDays = Number(liveBilling?.cycles?.[cycle]?.days);
+      const days =
+        Number.isFinite(remoteDays) && remoteDays > 0 ? Math.round(remoteDays) : cycleDays(cycle);
+      const patch = approvalPatch("scheduled", days, Date.now(), {
+        planTier: tier,
+        billingCycle: cycle,
+        ...(pendingPay ? { verifiedUtr: target.utr, priceInr: target.planAmount } : {}),
+      });
+      await applyDevicePatch(deviceId, patch);
+      showToast(`${liveBilling?.plans?.[tier]?.name || planMeta(tier)?.name || "Plan"} turned ON.`);
+    },
+    [devices, clock, applyDevicePatch, liveBilling, showToast],
+  );
+
+  const handleExportUtrCsv = useCallback(
+    (rows) => {
+      const csv = [
+        ["Name", "Email", "Plan", "Cycle", "Reference", "Amount INR", "Status"].join(","),
+        ...rows.map((r) =>
+          [r.name, r.email, r.planLabel, r.cycleLabel, r.utr || "—", r.amount, r.status]
+            .map(csvCell)
+            .join(","),
+        ),
+      ].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `meflix_plan_purchases_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast("Plan purchase report exported.");
+    },
+    [showToast],
+  );
+
+  const unreadSupportCount = useMemo(
+    () =>
+      supportTickets.filter((t) => t.status !== "resolved" && (t.unreadForAdmin || t.status === "open"))
+        .length,
+    [supportTickets],
+  );
+
   const visibleTVs = tvSessions.filter((session) => {
     const person = devices.find(
       (device) => device.deviceId === session.accountUid,
@@ -558,37 +922,61 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
       {/* 2. EXECUTIVE WORKSPACE */}
       <div id="workspace" className="workspace concept-layout-root" hidden={!authorized}>
         <div className="concept-mobile-shell">
-          {/* Top Bar with Minimal Header */}
-          <TopBar syncState={syncState} />
+          {/* Top Bar with Active Tab Title */}
+          <TopBar />
 
           <main className="concept-main-content">
-            {/* 2x2 Metric Cards Grid */}
-            <StatsRow
-              devices={devices}
-              currentTab={currentTab}
-              onSelectTab={setCurrentTab}
-              isStreaming={isStreaming}
-            />
+            {!selectedDetailDevice && !["plans", "reports", "history", "support"].includes(currentTab) && (
+              <StatsRow
+                devices={devices}
+                currentTab={currentTab}
+                onSelectTab={handleSelectNavTab}
+                isStreaming={isStreaming}
+              />
+            )}
 
-            {/* Large Main Concept Card */}
+            {selectedDetailDevice ? (
+              <UserDetailScreen
+                device={selectedDetailDevice}
+                tvSessions={tvSessions}
+                supportTickets={supportTickets}
+                expirationDetails={expirationById.get(selectedDetailDevice.deviceId)}
+                isStreaming={isStreaming}
+                relativeTime={relativeTime}
+                onBack={() => setSelectedDeviceId("")}
+                onToggleAccess={handleToggleAccess}
+                onChangePlan={handleChangePlan}
+                onQuickApprove={handleQuickApprove}
+                onRejectPayment={handleRejectPayment}
+                onSaveNote={handleSaveNote}
+                onOpenSupportTicket={(ticketId) => {
+                  setSelectedDeviceId("");
+                  handleSelectTicket(ticketId);
+                  setCurrentTab("support");
+                }}
+                onDelete={(id) => {
+                  setSelectedDeviceId("");
+                  handleDelete(id);
+                }}
+              />
+            ) : (
             <section className="concept-main-card">
               <div className="concept-card-header">
-                <div className="concept-card-title-group">
-                  <h2 className="concept-card-title">
-                    {currentTab === "tvs"
-                      ? "Connected TVs"
-                      : currentTab === "pin"
-                        ? "Console Settings"
-                        : "Fleet Requests"}
-                  </h2>
-                  <span className="concept-card-subtitle">
-                    {currentTab === "tvs"
-                      ? `${visibleTVs.length} paired units`
-                      : currentTab === "pin"
-                        ? "System utilities & releases"
-                        : `${filteredRows.length} requests`}
-                  </span>
-                </div>
+                <span className="concept-card-subtitle">
+                  {currentTab === "plans"
+                    ? "Edit prices, apps, durations & checkout live"
+                    : currentTab === "reports"
+                      ? "UTR usage, revenue & fleet analytics"
+                      : currentTab === "history"
+                        ? "Live & recent watching activity"
+                        : currentTab === "support"
+                        ? `${supportTickets.length} conversations`
+                        : currentTab === "tvs"
+                          ? `${visibleTVs.length} paired units`
+                          : currentTab === "pin"
+                            ? "System utilities & releases"
+                            : `${filteredRows.length} requests`}
+                </span>
 
                 {/* Secondary Status Filter Chips (All, Approved, Expired, Paused) */}
                 {isDeviceView && (
@@ -598,6 +986,19 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
                     totalCount={devices.length}
                     approvedCount={
                       devices.filter((d) => statusOf(d, clock) === "approved").length
+                    }
+                    paidCount={
+                      devices.filter(
+                        (d) =>
+                          statusOf(d, clock) === "approved" &&
+                          !isBypassDevice(d) &&
+                          ["basic", "standard", "premium"].includes(d.planTier),
+                      ).length
+                    }
+                    vipCount={
+                      devices.filter(
+                        (d) => statusOf(d, clock) === "approved" && isBypassDevice(d),
+                      ).length
                     }
                     expiredCount={
                       devices.filter((d) => statusOf(d, clock) === "expired").length
@@ -661,10 +1062,11 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
                         isStreaming={isStreaming}
                         expirationDetails={expirationById.get(device.deviceId)}
                         relativeTime={relativeTime}
-                        onOpenDetails={handleOpenDetails}
-                        onOpenHistory={handleOpenHistory}
+                        onOpenDetail={setSelectedDeviceId}
+                        onToggleAccess={handleToggleAccess}
+                        onChangePlan={handleChangePlan}
                         onQuickApprove={handleQuickApprove}
-                        onRevoke={handleRevoke}
+                        onRejectPayment={handleRejectPayment}
                         onDelete={handleDelete}
                       />
                     ))
@@ -734,12 +1136,51 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
                 </section>
               )}
 
+              {/* Plans Management Tab */}
+              <PlansTab
+                hidden={currentTab !== "plans"}
+                initialData={liveBilling}
+                onLoad={loadBilling}
+                onSave={saveBilling}
+              />
+
+              {/* Revenue & UTR Reports Tab */}
+              <ReportsTab
+                hidden={currentTab !== "reports"}
+                devices={devices}
+                clock={clock}
+                onExportUtrCsv={handleExportUtrCsv}
+              />
+
+              {/* Watching History Tab */}
+              <HistoryTab
+                hidden={currentTab !== "history"}
+                devices={devices}
+                onSelectUser={(id) => setSelectedDeviceId(id)}
+                relativeTime={relativeTime}
+              />
+
+              {/* Customer Support Tab */}
+              <SupportTab
+                hidden={currentTab !== "support"}
+                tickets={supportTickets}
+                messages={supportMessages}
+                activeTicketId={activeTicketId}
+                onSelectTicket={handleSelectTicket}
+                onSendReply={handleSendSupportReply}
+                onSetStatus={handleSetSupportStatus}
+                onDeleteTicket={handleDeleteSupportTicket}
+                onInspectUser={handleInspectSupportUser}
+                relativeTime={relativeTime}
+              />
+
               {/* Console Settings Tab */}
               <SecurityPinTab
                 hidden={currentTab !== "pin"}
                 onUpdatePin={handleUpdatePin}
                 onLock={handleLock}
                 onShowReleases={() => setReleasesOpen(true)}
+                onShowBilling={() => setCurrentTab("plans")}
                 onExport={handleExport}
                 onRefresh={() => {
                   setRefreshAttempt((n) => n + 1);
@@ -747,40 +1188,19 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
                 }}
               />
             </section>
+            )}
           </main>
 
-          {/* 5-Destination Fixed Bottom Navigation Bar */}
           <BottomNavBar
             currentTab={currentTab}
-            onSelectTab={setCurrentTab}
-            streamingCount={streamingCount}
+            onSelectTab={handleSelectNavTab}
             pendingCount={
-              devices.filter((d) => d.status === "pending").length
+              devices.filter((d) => statusOf(d, clock) === "pending" || hasPendingPayment(d)).length
             }
+            supportCount={unreadSupportCount}
             tvCount={tvSessions.length}
           />
         </div>
-
-          {/* MODALS */}
-          <DurationModal
-            device={durationTarget}
-            onClose={closeDuration}
-            onApprove={handleApproveWithPatch}
-            onRevoke={handleRevoke}
-            onSaveNote={async (deviceId, noteText) => {
-              await updateDoc(doc(db, "device_requests", deviceId), {
-                note: noteText,
-              });
-              showToast("Note saved.");
-            }}
-            approvalPatch={approvalPatch}
-          />
-
-          <HistoryModal
-            device={historyTarget}
-            onClose={closeHistory}
-            relativeTime={relativeTime}
-          />
 
           <ConfirmModal
             title={confirmModalData?.title}
@@ -794,6 +1214,13 @@ export function AdminApp({ firebase: providedFirebase, loadFirebase }) {
             onClose={closeReleases}
             onLoad={loadRelease}
             onPublish={publishRelease}
+          />
+
+          <BillingModal
+            open={billingOpen}
+            onClose={closeBilling}
+            onLoad={loadBilling}
+            onSave={saveBilling}
           />
 
           {/* Toast */}

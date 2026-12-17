@@ -15,7 +15,7 @@ async function setup(options={}){
  signOut:async()=>{auth.currentUser=null;await Promise.all(listeners.map(fn=>fn(null)));},
  signInWithCustomToken:async()=>{if(options.signInWait)await options.signInWait;auth.currentUser=user;await Promise.all(listeners.map(fn=>fn(user)));},
  doc:(_db,c,id)=>({c,id}),collection:(_db,c)=>c,getDocFromServer:async ref=>{reads.push(ref);return{exists:()=>false};},
- onSnapshot:(ref,opt,next)=>{reads.push(ref);next({docs:devices.map(d=>({id:d.deviceId,data:()=>d})),metadata:{fromCache:false}});return()=>{};},
+ onSnapshot:(ref,opt,next)=>{reads.push(ref);const list=ref==='support_tickets'?(options.supportTickets||[]):devices;next({docs:list.map(d=>({id:d.ticketId||d.deviceId,data:()=>d})),metadata:{fromCache:false}});return()=>{};},
  updateDoc:async(ref,patch)=>{writes.push({ref,patch});const d=devices.find(d=>d.deviceId===ref.id);if(d)Object.assign(d,patch);},setDoc:async(ref,patch)=>writes.push({ref,patch}),deleteDoc:async ref=>writes.push({deleted:ref}),};
  const timer=(fn,ms,...args)=>{if(options.authTimeoutMs && ms>=10000 && ms<=15000)ms=options.authTimeoutMs;const handle=setTimeout(fn,ms,...args);if(ms>500)handle.unref();return handle;};
  const context={__sdk:sdk,document,window:dom.window,Node:dom.window.Node,console,Date,AbortController,Blob,URL,queueMicrotask,requestAnimationFrame:fn=>timer(fn,0),cancelAnimationFrame:clearTimeout,setTimeout:timer,clearTimeout,setInterval:(fn,ms)=>{const t=setInterval(fn,ms);t.unref();return t;},clearInterval,

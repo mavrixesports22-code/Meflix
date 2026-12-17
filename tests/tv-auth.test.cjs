@@ -124,6 +124,36 @@ test('phone shows its connected device and unpairs only the reviewed TV session'
  assert.equal((await x.flow.device(user)).device,null);assert.equal(x.get('device_requests','viewer').status,'pending');
 });
 
+test('basic allows 1 TV and premium allows 2 simultaneous TVs before replacing',async()=>{
+ const x=setup(),basicUser=x.account('basic-user'),premUser=x.account('prem-user');
+ x.seed('device_requests','basic-user',{deviceId:'basic-user',ownerUid:'basic-user',status:'approved',planTier:'basic',expiresAt:null});
+ x.seed('device_requests','prem-user',{deviceId:'prem-user',ownerUid:'prem-user',status:'approved',planTier:'premium',expiresAt:null});
+ const p1=await x.pair('guest-a',installA);
+ assert.equal((await x.flow.connect(basicUser,{code:p1.userCode})).confirmed,true);
+ const premA=await x.pair('prem-a',installA),premB=await x.pair('prem-b',installB);
+ assert.equal((await x.flow.connect(premUser,{code:premA.userCode})).confirmed,true);
+ await x.flow.poll(x.guest('prem-a'),{deviceCode:premA.deviceCode,installationId:installA});
+ const connectB=await x.flow.connect(premUser,{code:premB.userCode});
+ assert.equal(connectB.confirmed,true);assert.equal(connectB.replacesTV,null);
+ await x.flow.poll(x.guest('prem-b'),{deviceCode:premB.deviceCode,installationId:installB});
+ const tvDoc=x.get('tv_sessions','prem-user');
+ assert.equal(tvDoc.status,'active');assert.equal(tvDoc.secondary.status,'active');
+ assert.equal(tvDoc.secondary.installationId,installB);
+});
+
+test('remote app_config/billing changes TV slot limit for existing paid subscribers live',async()=>{
+ const x=setup(),stdUser=x.account('std-user');
+ x.seed('device_requests','std-user',{deviceId:'std-user',ownerUid:'std-user',status:'approved',planTier:'standard',expiresAt:null});
+ x.seed('app_config','billing',{plans:{standard:{maxTVs:0}}});
+ const p1=await x.pair('tv-1',installA);
+ await assert.rejects(x.flow.connect(stdUser,{code:p1.userCode}),{code:'upgrade_required'});
+ x.seed('app_config','billing',{plans:{standard:{maxTVs:2}}});
+ assert.equal((await x.flow.connect(stdUser,{code:p1.userCode})).confirmed,true);
+ await x.flow.poll(x.guest('tv-1'),{deviceCode:p1.deviceCode,installationId:installA});
+ const p2=await x.pair('tv-2',installB);
+ assert.equal((await x.flow.connect(stdUser,{code:p2.userCode})).replacesTV,null);
+});
+
 test('an old phone screen cannot unpair a newer TV connection',async()=>{
  const x=setup(),user=x.account('viewer'),a=await x.pair();await x.confirm(user,a);
  await x.flow.poll(x.guest('guest-a'),{deviceCode:a.deviceCode,installationId:installA});const old=(await x.flow.device(user)).device;

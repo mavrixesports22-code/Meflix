@@ -9,11 +9,16 @@ service cloud.firestore {
     }
     function owner(id) { return signedIn() && request.auth.uid == id; }
     function activeTV() {
+      let data = get(/databases/$(database)/documents/tv_sessions/$(request.auth.uid)).data;
       return !('tvSessionId' in request.auth.token)
         || (exists(/databases/$(database)/documents/tv_sessions/$(request.auth.uid))
-          && get(/databases/$(database)/documents/tv_sessions/$(request.auth.uid)).data.status == 'active'
-          && get(/databases/$(database)/documents/tv_sessions/$(request.auth.uid)).data.sessionId == request.auth.token.tvSessionId
-          && get(/databases/$(database)/documents/tv_sessions/$(request.auth.uid)).data.installationId == request.auth.token.tvInstallationId);
+          && ((data.status == 'active'
+              && data.sessionId == request.auth.token.tvSessionId
+              && data.installationId == request.auth.token.tvInstallationId)
+            || ('secondary' in data
+              && data.secondary.status == 'active'
+              && data.secondary.sessionId == request.auth.token.tvSessionId
+              && data.secondary.installationId == request.auth.token.tvInstallationId)));
     }
     match /admin_settings/{id} { allow read, write: if false; }
     match /admins/{uid} { allow read, write: if false; }
@@ -21,22 +26,37 @@ service cloud.firestore {
       allow get: if admin() || (owner(id) && activeTV());
       allow list: if admin();
       allow create: if owner(id)
-        && request.resource.data.keys().hasOnly(['deviceId','ownerUid','legacyDeviceId','name','email','signInMethod','ip','platform','requestedAt','status'])
+        && request.resource.data.keys().hasOnly(['deviceId','ownerUid','legacyDeviceId','name','email','phone','signInMethod','ip','platform','requestedAt','status','requestedPlan','billingCycle','planAmount','utr','paymentStatus','paymentSubmittedAt'])
         && request.resource.data.deviceId == id && request.resource.data.ownerUid == id
         && request.resource.data.status == 'pending'
         && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
-        && (!('email' in request.resource.data) || (request.resource.data.email is string
-          && request.resource.data.email.size() <= 254
-          && request.resource.data.email.matches('^[^\\s@]+@[^\\s@]+[.][^\\s@]+$')))
-        && (!('signInMethod' in request.resource.data)
-          || request.resource.data.signInMethod in ['guest','password','google'])
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 254
+        && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 20))
+        && request.resource.data.email.matches('^[^\\s@]+@[^\\s@]+[.][^\\s@]+$')
+        && request.resource.data.signInMethod in ['password','google']
+        && (!('requestedPlan' in request.resource.data) || request.resource.data.requestedPlan in ['basic','standard','premium'])
+        && (!('billingCycle' in request.resource.data) || request.resource.data.billingCycle in ['1m','6m','1y','2y'])
+        && (!('planAmount' in request.resource.data) || (request.resource.data.planAmount is number && request.resource.data.planAmount > 0 && request.resource.data.planAmount <= 50000))
+        && (!('utr' in request.resource.data) || (request.resource.data.utr is string && request.resource.data.utr.size() >= 6 && request.resource.data.utr.size() <= 40))
+        && (!('paymentStatus' in request.resource.data) || request.resource.data.paymentStatus == 'submitted')
+        && (!('paymentSubmittedAt' in request.resource.data) || request.resource.data.paymentSubmittedAt is number)
         && request.resource.data.platform is string && request.resource.data.platform.size() <= 100
         && request.resource.data.ip == '' && request.resource.data.requestedAt is number;
       allow update: if (admin() && request.resource.data.deviceId == resource.data.deviceId
         && request.resource.data.get('ownerUid', '') == resource.data.get('ownerUid', ''))
         || (owner(id) && activeTV() && resource.data.ownerUid == id
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastActiveAt','isWatching','currentTitle','currentEpisode','currentProgress','watchHistory'])
-          && request.resource.data.get('watchHistory', []).size() <= 20);
+          && request.resource.data.get('watchHistory', []).size() <= 20)
+        || (owner(id) && activeTV() && resource.data.ownerUid == id
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['requestedPlan','billingCycle','planAmount','utr','paymentStatus','paymentSubmittedAt','platform','name','email','phone'])
+          && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 20))
+          && request.resource.data.requestedPlan in ['basic','standard','premium']
+          && (!('billingCycle' in request.resource.data) || request.resource.data.billingCycle in ['1m','6m','1y','2y'])
+          && request.resource.data.planAmount is number && request.resource.data.planAmount > 0 && request.resource.data.planAmount <= 50000
+          && request.resource.data.utr is string && request.resource.data.utr.size() >= 6 && request.resource.data.utr.size() <= 40
+          && request.resource.data.paymentStatus == 'submitted'
+          && request.resource.data.paymentSubmittedAt is number);
       allow delete: if admin();
     }
     match /tv_sessions/{id} {
@@ -63,9 +83,66 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
     }
     match /app_config/{id} {
-      allow get: if id in ['version','version_tv','version_android','version_ios'];
+      allow get: if id in ['version','version_tv','version_android','version_ios','billing'];
       allow list: if false;
       allow create, update, delete: if admin();
+    }
+    match /support_tickets/{id} {
+      allow get, list: if admin() || (signedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if signedIn()
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.resource.data.keys().hasAll([
+          'ownerUid','userName','category','subject','status',
+          'createdAt','updatedAt','lastMessage','lastSender',
+          'unreadForAdmin','unreadForUser'
+        ])
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.userName is string && request.resource.data.userName.size() >= 1 && request.resource.data.userName.size() <= 80
+        && request.resource.data.category in ['payment','content','tv','account','other']
+        && request.resource.data.subject is string && request.resource.data.subject.size() >= 2 && request.resource.data.subject.size() <= 120
+        && request.resource.data.lastMessage is string && request.resource.data.lastMessage.size() >= 1 && request.resource.data.lastMessage.size() <= 1000
+        && request.resource.data.status == 'open'
+        && request.resource.data.lastSender == 'user'
+        && request.resource.data.unreadForAdmin == true
+        && request.resource.data.unreadForUser == false
+        && request.resource.data.createdAt is number
+        && request.resource.data.updatedAt is number;
+      allow update: if admin()
+        || (signedIn()
+          && request.auth.token.firebase.sign_in_provider != 'anonymous'
+          && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status','lastMessage','lastSender','unreadForAdmin','unreadForUser','updatedAt'
+          ])
+          && request.resource.data.status in ['open', 'resolved']
+          && request.resource.data.lastSender == 'user'
+          && request.resource.data.lastMessage is string && request.resource.data.lastMessage.size() >= 1 && request.resource.data.lastMessage.size() <= 1000
+          && request.resource.data.unreadForAdmin == true
+          && request.resource.data.unreadForUser == false
+          && request.resource.data.updatedAt is number)
+        || (signedIn()
+          && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['unreadForUser'])
+          && request.resource.data.unreadForUser == false);
+      allow delete: if admin();
+
+      match /messages/{msgId} {
+        allow read: if admin()
+          || (signedIn() && get(/databases/$(database)/documents/support_tickets/$(id)).data.ownerUid == request.auth.uid);
+        allow create: if (admin()
+            && request.resource.data.senderRole == 'admin'
+            && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 2000
+            && request.resource.data.createdAt is number)
+          || (signedIn()
+            && request.auth.token.firebase.sign_in_provider != 'anonymous'
+            && get(/databases/$(database)/documents/support_tickets/$(id)).data.ownerUid == request.auth.uid
+            && request.resource.data.senderRole in ['user', 'assistant']
+            && request.resource.data.senderUid == request.auth.uid
+            && request.resource.data.text is string && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 1000
+            && request.resource.data.createdAt is number);
+        allow update, delete: if admin();
+      }
     }
     match /whitelisted_ips/{id} { allow read, write: if false; }
     match /{document=**} { allow read, write: if false; }

@@ -1,0 +1,65 @@
+@import "@picocss/pico/css/pico.min.css";
+@import "./custom.css";
+
+:root,
+[data-theme="light"] {
+  --pico-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --pico-font-size: 14px;
+  --pico-border-radius: 10px;
+  --pico-primary: #012C54;
+  --pico-primary-background: #012C54;
+  --pico-primary-border: #012C54;
+  --pico-primary-hover: #023E75;
+  --pico-primary-hover-background: #023E75;
+  --pico-primary-hover-border: #023E75;
+  --pico-primary-focus: rgba(1, 44, 84, 0.18);
+  --pico-switch-checked-background-color: #16A34A;
+  --pico-form-element-spacing-vertical: 0.4rem;
+  --pico-form-element-spacing-horizontal: 0.7rem;
+}
+
+/* Keep compact native spacing inside cards, navbars, and toolbars */
+.workspace :is(input, select, textarea, button, article, p, h1, h2, h3) {
+  margin-bottom: 0;
+}
+
+.workspace button:not(.concept-kpi-card):not(.filter-chip):not(.bottom-nav-item):not(.member-tier-stat):not(.settings-action-row):not(.provider-chip-toggle) {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 9px;
+}
+
+.workspace select.native-select {
+  width: auto;
+  min-height: 34px;
+  padding: 5px 28px 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 9px;
+  background-color: #FFFFFF;
+  color: #012C54;
+  border-color: #CBD5E1;
+}
+
+.workspace input[type="checkbox"][role="switch"] {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.workspace .btn-danger-outline {
+  --pico-color: #DC2626;
+  --pico-border-color: #CBD5E1;
+  background-color: #FFFFFF;
+  color: #DC2626;
+  border: 1px solid #CBD5E1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.workspace .btn-danger-outline:hover {
+  background-color: #F8FAFC;
+  border-color: #DC2626;
+}

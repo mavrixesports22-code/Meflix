@@ -1,47 +1,45 @@
 import React, { useState, useEffect, useRef } from "react";
 import { CloseIcon, CheckIcon } from "./Icons.jsx";
+import { SUBSCRIPTION_PLANS, cycleLabel } from "../../public/model.js";
+
+export const PLAN_TIERS = [
+  SUBSCRIPTION_PLANS.basic,
+  SUBSCRIPTION_PLANS.standard,
+  SUBSCRIPTION_PLANS.premium,
+  SUBSCRIPTION_PLANS.vip_bypass,
+];
 
 export const DURATION_PRESETS = [
   {
-    id: "3h",
-    label: "3 hours",
-    subtitle: "Trial access",
-    ms: 3 * 60 * 60 * 1000,
-    days: "1",
-  },
-  {
-    id: "24h",
-    label: "1 day",
-    subtitle: "24-hour access",
-    ms: 24 * 60 * 60 * 1000,
-    days: "1",
-  },
-  {
     id: "30d",
-    label: "30 days",
-    subtitle: "Monthly access",
-    ms: 30 * 24 * 60 * 60 * 1000,
+    label: "1 Month",
+    subtitle: "30 days",
+    cycle: "1m",
     days: "30",
   },
   {
     id: "180d",
-    label: "180 days",
-    subtitle: "Six-month access",
-    ms: 180 * 24 * 60 * 60 * 1000,
+    label: "6 Months",
+    subtitle: "180 days",
+    cycle: "6m",
     days: "180",
+  },
+  {
+    id: "7d",
+    label: "7 days",
+    subtitle: "1-week pass",
+    days: "7",
   },
   {
     id: "perm",
     label: "No expiry",
-    subtitle: "Until access is paused",
-    ms: null,
+    subtitle: "Special / Lifetime VIP",
     days: "permanent",
   },
   {
     id: "custom",
     label: "Custom duration",
     subtitle: "Choose days",
-    ms: 0,
     days: "custom",
   },
 ];
@@ -50,11 +48,13 @@ export const DurationModal = ({
   device,
   onClose,
   onApprove,
+  onRejectPayment,
   onRevoke,
   onSaveNote,
   approvalPatch,
 }) => {
   const dialogRef = useRef(null);
+  const [selectedPlan, setSelectedPlan] = useState("vip_bypass");
   const [selectedPreset, setSelectedPreset] = useState("perm");
   const [accessMode, setAccessMode] = useState("permanent");
   const [customDays, setCustomDays] = useState("30");
@@ -82,12 +82,36 @@ export const DurationModal = ({
 
     if (device) {
       dialog.open = true;
+      setError("");
       setNote(device.note || "");
       const noteEl = document.getElementById("device-note");
       if (noteEl) noteEl.value = device.note || "";
 
       const modeEl = document.getElementById("access-mode");
-      if (!device.expiresAt) {
+      const daysEl = document.getElementById("access-days");
+      const hasSubmittedPayment = device.paymentStatus === "submitted" && Boolean(device.utr);
+      const initialPlan =
+        (hasSubmittedPayment && device.requestedPlan && SUBSCRIPTION_PLANS[device.requestedPlan]
+          ? device.requestedPlan
+          : null) ||
+        (device.planTier && SUBSCRIPTION_PLANS[device.planTier] ? device.planTier : null) ||
+        (device.requestedPlan && SUBSCRIPTION_PLANS[device.requestedPlan]
+          ? device.requestedPlan
+          : null) ||
+        (!device.expiresAt ? "vip_bypass" : "standard");
+
+      setSelectedPlan(initialPlan);
+
+      if (hasSubmittedPayment || (device.expiresAt && initialPlan !== "vip_bypass")) {
+        const cycle = device.billingCycle;
+        const presetId = cycle === "2y" ? "730d" : cycle === "6m" ? "180d" : "30d";
+        const dayStr = cycle === "2y" ? "730" : cycle === "6m" ? "180" : "30";
+        setSelectedPreset(presetId);
+        setAccessMode("scheduled");
+        setCustomDays(dayStr);
+        if (modeEl) modeEl.value = "scheduled";
+        if (daysEl) daysEl.value = dayStr;
+      } else if (!device.expiresAt || initialPlan === "vip_bypass") {
         setSelectedPreset("perm");
         setAccessMode("permanent");
         if (modeEl) modeEl.value = "permanent";
@@ -102,7 +126,6 @@ export const DurationModal = ({
     }
   }, [device, onClose]);
 
-  // Mobile back button / keyboard escape
   useEffect(() => {
     if (!device) return;
     const onPop = () => handleClose();
@@ -140,6 +163,15 @@ export const DurationModal = ({
     }
   };
 
+  const handleSelectPlan = (tier) => {
+    setSelectedPlan(tier.id);
+    if (tier.id === "vip_bypass") {
+      handleSelectPreset(DURATION_PRESETS[4]);
+    } else if (selectedPreset === "perm") {
+      handleSelectPreset(DURATION_PRESETS[0]);
+    }
+  };
+
   const handleSave = async () => {
     const currentDev = device;
     if (!currentDev) return;
@@ -158,9 +190,14 @@ export const DurationModal = ({
                 document.getElementById("access-days")?.value) ||
                 customDays,
             ) || 30;
-      const patch = approvalPatch(mode, days);
-      if (selectedPreset === "3h" && mode === "scheduled")
-        patch.expiresAt = patch.approvedAt + 3 * 60 * 60 * 1000;
+      const matchedCycle = days === 730 ? "2y" : days === 180 ? "6m" : days === 30 ? "1m" : currentDev.billingCycle;
+      const planOptions = {
+        planTier: selectedPlan,
+        ...(matchedCycle ? { billingCycle: matchedCycle } : {}),
+        ...(currentDev.utr ? { verifiedUtr: currentDev.utr } : {}),
+        ...(currentDev.planAmount ? { priceInr: currentDev.planAmount } : {}),
+      };
+      const patch = approvalPatch(mode, days, Date.now(), planOptions);
       await onApprove(currentDev.deviceId, patch);
       handleClose();
     } catch (err) {
@@ -169,6 +206,9 @@ export const DurationModal = ({
       setBusy(false);
     }
   };
+
+  const hasPendingUtr = Boolean(device?.paymentStatus === "submitted" && device?.utr);
+  const requestedMeta = device?.requestedPlan ? SUBSCRIPTION_PLANS[device.requestedPlan] : null;
 
   return (
     <dialog
@@ -184,7 +224,7 @@ export const DurationModal = ({
       <div className="sub-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="sub-modal-header">
           <div>
-            <span className="sub-modal-eyebrow">Manage access</span>
+            <span className="sub-modal-eyebrow">Manage plan & access</span>
             <h2 id="detail-name" className="sub-modal-title">
               {device ? device.name || device.deviceId : "Device Details"}
             </h2>
@@ -201,10 +241,72 @@ export const DurationModal = ({
 
         <div className="sub-modal-body">
           {device?.email && <p className="sub-modal-sub">{device.email}</p>}
-          <p className="sub-modal-sub">
-            Choose how long this account or guest device can access Meflix.
-          </p>
 
+          {hasPendingUtr && (
+            <div className="utr-review-box">
+              <div className="utr-review-top">
+                <span className="utr-review-badge">UPI Payment Submitted</span>
+                <strong>
+                  {requestedMeta?.name || device.requestedPlan} · {cycleLabel(device.billingCycle)} · ₹{device.planAmount || requestedMeta?.priceInr || 69}
+                </strong>
+              </div>
+              <p className="utr-review-code">
+                UTR / Ref: <code>{device.utr}</code>
+              </p>
+              {onRejectPayment && (
+                <button
+                  type="button"
+                  className="btn-secondary utr-reject-btn"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError("");
+                    try {
+                      await onRejectPayment(device.deviceId);
+                      handleClose();
+                    } catch (err) {
+                      setError(err.message || "Could not reject UTR.");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Mark UTR Invalid
+                </button>
+              )}
+            </div>
+          )}
+
+          <p className="pin-label" style={{ marginBottom: "6px" }}>
+            SUBSCRIPTION TIER OR ADMIN VIP BYPASS
+          </p>
+          <div className="plan-tiers-grid">
+            {PLAN_TIERS.map((tier) => {
+              const active = selectedPlan === tier.id;
+              return (
+                <button
+                  key={tier.id}
+                  type="button"
+                  disabled={busy}
+                  className={`duration-option ${active ? "active" : ""} ${tier.isBypass ? "vip-tier-btn" : ""}`}
+                  aria-pressed={active}
+                  onClick={() => handleSelectPlan(tier)}
+                >
+                  <div className="duration-info">
+                    <strong className="duration-label">
+                      {tier.name} {tier.isBypass ? "★" : `· ₹${tier.prices["1m"]}/mo`}
+                    </strong>
+                    <span className="duration-sub">{tier.summary}</span>
+                  </div>
+                  {active && <CheckIcon size={14} color="#C6001B" />}
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="pin-label" style={{ marginTop: "12px", marginBottom: "6px" }}>
+            PASS DURATION
+          </p>
           <div id="presets-grid" className="duration-presets-grid">
             {DURATION_PRESETS.map((preset) => {
               const isTarget = selectedPreset === preset.id;
@@ -237,7 +339,7 @@ export const DurationModal = ({
                 handleSelectPreset(
                   e.target.value === "permanent"
                     ? DURATION_PRESETS[4]
-                    : DURATION_PRESETS[2],
+                    : DURATION_PRESETS[0],
                 );
               }}
             >
@@ -273,11 +375,17 @@ export const DurationModal = ({
               <summary>Request details</summary>
               <dl>
                 <dt>Sign-in</dt>
-                <dd>{device?.signInMethod || "Guest"}</dd>
+                <dd>{device?.signInMethod || "Account"}</dd>
                 <dt>Platform</dt>
                 <dd>{device?.platform || "Not recorded"}</dd>
                 <dt>Request ID</dt>
                 <dd>{device?.deviceId}</dd>
+                {device?.verifiedUtr && (
+                  <>
+                    <dt>Last Verified UTR</dt>
+                    <dd>{device.verifiedUtr}</dd>
+                  </>
+                )}
                 <dt>Requested</dt>
                 <dd>
                   {device?.requestedAt
@@ -353,7 +461,15 @@ export const DurationModal = ({
             disabled={busy}
           >
             <CheckIcon size={14} color="#FFFFFF" />
-            <span>{busy ? "Saving…" : "Apply access"}</span>
+            <span>
+              {busy
+                ? "Saving…"
+                : hasPendingUtr
+                  ? "Verify UTR & Activate"
+                  : selectedPlan === "vip_bypass"
+                    ? "Grant VIP Bypass"
+                    : "Apply Plan"}
+            </span>
           </button>
         </div>
       </div>

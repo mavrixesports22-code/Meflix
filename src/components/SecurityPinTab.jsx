@@ -13,6 +13,7 @@ export const SecurityPinTab = ({
   onUpdatePin,
   onLock,
   onShowReleases,
+  onShowBilling,
   onExport,
   onRefresh,
 }) => {
@@ -80,27 +81,26 @@ export const SecurityPinTab = ({
 
   return (
     <div id="view-pin" className="settings-tab-view" hidden={hidden}>
-      {/* Settings Header */}
-      <div className="settings-card-header">
-        <h2 className="settings-title">Settings & System</h2>
-        <p className="settings-desc">Manage console utilities, data exports, and app releases.</p>
-      </div>
-
-      {/* Admin Profile Summary */}
-      <div className="settings-profile-card">
-        <div className="profile-badge-circle">
-          <span>A</span>
-        </div>
-        <div className="profile-details">
-          <strong className="profile-name">Administrator Console</strong>
-          <span className="profile-status">
-            <span className="status-dot-navy" /> Signed in · Verified session
-          </span>
-        </div>
-      </div>
-
-      {/* System Settings Action Rows */}
+      <h3 className="settings-section-heading">App & System</h3>
       <div className="settings-action-list">
+        {onShowBilling && (
+          <button
+            id="billing-nav"
+            type="button"
+            className="settings-action-row"
+            onClick={onShowBilling}
+          >
+            <div className="settings-action-icon">
+              <ShieldIcon size={16} color="#012C54" />
+            </div>
+            <div className="settings-action-info">
+              <span className="settings-action-label">UPI & Plan Pricing</span>
+              <span className="settings-action-sub">Set UPI ID and Standard / Premium prices</span>
+            </div>
+            <span className="settings-action-arrow">›</span>
+          </button>
+        )}
+
         {onShowReleases && (
           <button
             id="updates-nav"
@@ -108,8 +108,8 @@ export const SecurityPinTab = ({
             className="settings-action-row"
             onClick={onShowReleases}
           >
-            <div className="settings-action-icon circle-red">
-              <RocketIcon size={16} color="#C6001B" />
+            <div className="settings-action-icon">
+              <RocketIcon size={16} color="#012C54" />
             </div>
             <div className="settings-action-info">
               <span className="settings-action-label">App Releases</span>
@@ -126,12 +126,12 @@ export const SecurityPinTab = ({
             className="settings-action-row"
             onClick={onExport}
           >
-            <div className="settings-action-icon circle-navy">
+            <div className="settings-action-icon">
               <ExportIcon size={16} color="#012C54" />
             </div>
             <div className="settings-action-info">
               <span className="settings-action-label">Export Fleet Records</span>
-              <span className="settings-action-sub">Download CSV report of all devices & activity</span>
+              <span className="settings-action-sub">Download CSV report of all users & plans</span>
             </div>
             <span className="settings-action-arrow">›</span>
           </button>
@@ -144,7 +144,7 @@ export const SecurityPinTab = ({
             className="settings-action-row"
             onClick={onRefresh}
           >
-            <div className="settings-action-icon circle-navy">
+            <div className="settings-action-icon">
               <RefreshIcon size={16} color="#012C54" />
             </div>
             <div className="settings-action-info">
@@ -154,38 +154,41 @@ export const SecurityPinTab = ({
             <span className="settings-action-arrow">›</span>
           </button>
         )}
-
-        {onLock && (
-          <button
-            id="logout"
-            type="button"
-            className="settings-action-row logout-row"
-            onClick={() => onLock('Console locked.')}
-          >
-            <div className="settings-action-icon circle-red">
-              <LockIcon size={16} color="#C6001B" />
-            </div>
-            <div className="settings-action-info">
-              <span className="settings-action-label text-red">Lock Console</span>
-              <span className="settings-action-sub">End administrator session and return to lock screen</span>
-            </div>
-            <span className="settings-action-arrow">›</span>
-          </button>
-        )}
       </div>
 
-      {/* Hidden pin form for programmatic test suite compliance */}
-      <form
-        id="pin-form"
-        onSubmit={handleSubmit}
-        style={{ display: 'none' }}
-        aria-hidden="true"
-      >
-        <input id="current-pin" type="password" defaultValue="" />
-        <input id="new-pin" type="password" defaultValue="" />
-        <input id="confirm-pin" type="password" defaultValue="" />
-        <p id="pin-error">{notice ? notice.text : ''}</p>
-        <button id="save-pin" type="submit">Save PIN</button>
+      <h3 className="settings-section-heading">Admin Security</h3>
+      <form id="pin-form" className="settings-pin-card" onSubmit={handleSubmit}>
+        <label>
+          Current PIN
+          <input id="current-pin" type="password" inputMode="numeric" maxLength={4} placeholder="••••" defaultValue="" />
+        </label>
+        <label>
+          New 4-Digit PIN
+          <input id="new-pin" type="password" inputMode="numeric" maxLength={4} placeholder="••••" defaultValue="" />
+        </label>
+        <label>
+          Confirm New PIN
+          <input id="confirm-pin" type="password" inputMode="numeric" maxLength={4} placeholder="••••" defaultValue="" />
+        </label>
+        <p id="pin-error" className={notice?.isError ? 'inline-error' : 'plans-saved-note'}>
+          {notice ? notice.text : ''}
+        </p>
+        <div className="settings-pin-actions">
+          <button id="save-pin" type="submit" disabled={busy}>
+            {busy ? 'Saving…' : 'Update PIN'}
+          </button>
+          {onLock && (
+            <button
+              id="logout"
+              type="button"
+              className="outline btn-danger-outline"
+              onClick={() => onLock('Console locked.')}
+            >
+              <LockIcon size={14} color="#DC2626" />
+              <span>Lock Console</span>
+            </button>
+          )}
+        </div>
       </form>
     </div>
   );

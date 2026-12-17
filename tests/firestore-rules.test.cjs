@@ -35,13 +35,17 @@ test('Expo Go Google handoff limits reads, requires Google, expires and cannot b
  assert.equal((await write(google.token,payload)).status,403);
 });
 
-test('guest and account requests accept contact email but cannot grant themselves access',{skip:!active},async()=>{
- for(const method of ['guest','password','google']) {
+test('account requests accept paid UTR submissions but reject guest requests and self-approval',{skip:!active},async()=>{
+ for(const method of ['password','google']) {
   const device=await signup();const data={deviceId:device.uid,ownerUid:device.uid,name:'Viewer',email:'viewer@example.test',signInMethod:method,ip:'',platform:'Android',requestedAt:1,status:'pending'};
   assert.equal((await request(`device_requests/${device.uid}`,device.token,'PATCH',data)).status,200);
   assert.equal((await request(`device_requests/${device.uid}`,device.token,'PATCH',{...data,status:'approved'})).status,403);
+  assert.equal((await request(`device_requests/${device.uid}`,device.token,'PATCH',{...data,requestedPlan:'standard',billingCycle:'6m',planAmount:329,utr:'434912345678',paymentStatus:'submitted',paymentSubmittedAt:2})).status,200);
+  assert.equal((await request(`device_requests/${device.uid}`,device.token,'PATCH',{...data,planTier:'vip_bypass',bypassPass:true})).status,403);
  }
- const device=await signup();const data={deviceId:device.uid,ownerUid:device.uid,name:'Viewer',email:'invalid',signInMethod:'guest',ip:'',platform:'Android',requestedAt:1,status:'pending'};
+ const guestDev=await signup();const guestData={deviceId:guestDev.uid,ownerUid:guestDev.uid,name:'Guest',email:'guest@example.test',signInMethod:'guest',ip:'',platform:'Android',requestedAt:1,status:'pending'};
+ assert.equal((await request(`device_requests/${guestDev.uid}`,guestDev.token,'PATCH',guestData)).status,403);
+ const device=await signup();const data={deviceId:device.uid,ownerUid:device.uid,name:'Viewer',email:'invalid',signInMethod:'password',ip:'',platform:'Android',requestedAt:1,status:'pending'};
  assert.equal((await request(`device_requests/${device.uid}`,device.token,'PATCH',data)).status,403);
 });
 test('Firestore enforces admin role, device ownership, permanent approval and revocation',{skip:!active},async()=>{

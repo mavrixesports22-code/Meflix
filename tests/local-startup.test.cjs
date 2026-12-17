@@ -72,3 +72,46 @@ test('a PIN request with missing credentials returns 503 rather than rejecting t
   assert.match(response.body.error, /\.env.local/);
   assert.doesNotMatch(response.body.error, /NO_ADC_FOUND/);
 });
+
+test('dev local PIN bypasses only on non-production localhost requests', async () => {
+  const { AccessError, createAdminAuth } = require('../lib/admin-auth.cjs');
+  const makeHandler = (env) => {
+    const module = { exports: {} };
+    const authService = createAdminAuth(
+      {
+        read: async () => ({ pin: '2468', pinVersion: 1 }),
+        issueToken: async (uid, claims) => `tok-${uid}-${claims.pinVersion}`,
+      },
+    );
+    vm.runInNewContext(fs.readFileSync(require.resolve('../lib/admin-backend.cjs'), 'utf8'), {
+      module, exports: module.exports, process: { env }, URL, Buffer,
+      require: name => ({
+        './firebase-admin-client.cjs': {
+          loadFirebaseAdmin: async () => ({
+            db: { doc: () => ({ get: async () => ({ exists: true, data: () => ({ pin: '2468', pinVersion: 1 }) }) }), collection: () => ({}) },
+            auth: { createCustomToken: async (uid, claims) => `tok-${uid}-${claims.pinVersion}` },
+          }),
+        },
+        './admin-auth.cjs': { AccessError, createAdminAuth: () => authService },
+        './admin-tv.cjs': { createAdminTV: () => ({}) },
+      })[name],
+    });
+    return module.exports.handleAdmin;
+  };
+
+  const run = async (env, headers, body) => {
+    const res = { setHeader() {}, end(raw) { this.body = JSON.parse(raw); } };
+    await makeHandler(env)({ url: '/api/admin/login', method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body }, res);
+    return res;
+  };
+
+  const localOk = await run({}, { host: 'localhost:5173' }, { pin: 'dev local' });
+  assert.equal(localOk.statusCode, 200);
+  assert.equal(localOk.body.devBypass, true);
+
+  const hostedDenied = await run({ VERCEL: '1' }, { host: 'localhost:5173' }, { pin: 'dev local' });
+  assert.equal(hostedDenied.statusCode, 401);
+
+  const domainDenied = await run({}, { host: 'meflix-admin.vercel.app' }, { pin: 'dev local' });
+  assert.equal(domainDenied.statusCode, 401);
+});

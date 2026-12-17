@@ -1,0 +1,24 @@
+{
+  "name": "Meflix Admin",
+  "short_name": "Meflix Admin",
+  "description": "Device Authorization & Subscription Manager for Meflix",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FDF7F6",
+  "theme_color": "#012C54",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
